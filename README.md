@@ -46,6 +46,40 @@
 
 ---
 
+## Engineering overview
+
+SideDock treats the clipboard as a reusable local workspace rather than a temporary value. Its central engineering challenge is preserving the active Windows application while a responsive, auto-hiding Qt panel captures and reuses supported content.
+
+```mermaid
+flowchart TD
+ A[Windows clipboard and file drops] --> B[Capture and deduplication]
+ B --> C[Local card history]
+ D[In-dock notes] --> C
+ E[Region or saved image] --> F[Offline Tesseract OCR]
+ F --> G[In-dock text review]
+ G --> C
+ C --> H[Search and favorites]
+ H --> I[Copy, paste or drag to active app]
+ J[Edge hover, tray and shortcuts] --> H
+```
+
+| Engineering decision | Reason |
+|---|---|
+| Native PySide6 dock | Screen-edge interaction and native Windows integration |
+| Local-first persistence | No account or hosted clipboard/OCR service |
+| Focus-aware paste | Reduce accidental input to an unintended foreground window |
+| Bounded managed storage and atomic history writes | Predictable disk usage and safer persistence |
+| Packaged onedir runtime and per-user installer | Convenient installation without a separate Python environment |
+
+### Release evidence
+
+- [Official v1.0.2 release and SHA-256 checksum](https://github.com/saileshchikkam/SideDock/releases/tag/v1.0.2)
+- [Windows build workflow](https://github.com/saileshchikkam/SideDock/actions/workflows/windows-build.yml)
+- [Startup and desktop recovery acceptance matrix](docs/V1_0_2_RELIABILITY_ACCEPTANCE.md)
+- [Installation, security and privacy guidance](docs/INSTALLATION.md)
+
+Build automation and the documented acceptance matrix are separate from exhaustive physical-device validation. The installer is unsigned; startup timing, foreground paste compatibility and multi-monitor behavior depend on the Windows environment. See the limitations below.
+
 ## Navigate
 
 | Discover | Start using | Build & contribute |
