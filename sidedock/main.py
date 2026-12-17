@@ -50,11 +50,12 @@ from PySide6.QtWidgets import (
 
 from sidedock.branding import app_icon
 from sidedock.diagnostics import log as diagnostic_log, start_diagnostics
-from sidedock.autostart import is_enabled as autostart_enabled, set_enabled as set_autostart_enabled
+from sidedock.autostart import (is_enabled as autostart_enabled, set_enabled as set_autostart_enabled,
+                               remove_duplicate_legacy_launcher)
 from sidedock.version import __version__
 from sidedock.presentation import card_kind, preview_text
 from sidedock.interaction import shortcut_keys, select_paste_target, CopyBurst
-from sidedock.storage import atomic_write_json, can_capture, file_digest, managed_bytes, orphaned_managed_copies, cleanup_orphaned_copies, MAX_FILE_BYTES, MAX_TEXT_BYTES, MAX_MANAGED_BYTES
+from sidedock.storage import partition_history, atomic_write_json, can_capture, file_digest, managed_bytes, orphaned_managed_copies, cleanup_orphaned_copies, MAX_FILE_BYTES, MAX_TEXT_BYTES, MAX_MANAGED_BYTES
 from sidedock.ocr import find_tesseract, extract_text_from_png
 from sidedock.composer import NoteComposer, OCRWorkspace
 from sidedock.region_capture import RegionCaptureOverlay
@@ -160,9 +161,15 @@ class SideDock(QWidget):
         self.files_dir.mkdir(parents=True, exist_ok=True)
         self.index_file = self.data_dir / "items.json"
         self.settings_file = self.data_dir / "settings.json"
-        self.saved_items = self.load_json(self.index_file, [])
-        if not isinstance(self.saved_items, list):
+        raw_items = self.load_json(self.index_file, [])
+        if not isinstance(raw_items, list):
             raise ValueError("Invalid clipboard history; existing file has been preserved")
+        self.saved_items, self._unreadable_items = partition_history(raw_items)
+        if self._unreadable_items:
+            diagnostic_log.warning("history contains %d unreadable records; preserving them", len(self._unreadable_items))
+        self._pending_cards = []
+        self._render_failures = 0
+        self._history_caption = ""
         self.settings = self.load_json(
             self.settings_file, {"mode": "deep_dark", "side": "right", "y": None}
         )
@@ -228,6 +235,9 @@ class SideDock(QWidget):
         self.initial_load_timer = QTimer(self)
         self.initial_load_timer.setSingleShot(True)
         self.initial_load_timer.timeout.connect(self.refresh_list)
+        self.card_render_timer = QTimer(self)
+        self.card_render_timer.setSingleShot(True)
+        self.card_render_timer.timeout.connect(self.render_history_batch)
         self.list_width_timer = QTimer(self)
         self.list_width_timer.setSingleShot(True)
         self.list_width_timer.timeout.connect(self.sync_list_width)
@@ -498,6 +508,7 @@ class SideDock(QWidget):
         self.tray_startup = self.tray_menu.addAction("Start with Windows")
         self.tray_startup.setCheckable(True)
         try:
+            remove_duplicate_legacy_launcher()
             self.tray_startup.setChecked(autostart_enabled())
         except OSError:
             self.tray_startup.setEnabled(False)
@@ -697,6 +708,10 @@ class SideDock(QWidget):
             raise ValueError(f"Cannot read {path.name}; existing file has been preserved") from exc
 
     def save_json(self, path, data):
+        if path == self.index_file:
+            # Keep unreadable rows when writing changes to valid cards.
+            # Do not silently discard unknown records from older builds.
+            data = [*data, *self._unreadable_items]
         atomic_write_json(path, data)
 
     def update_capture_status(self):
@@ -796,8 +811,12 @@ class SideDock(QWidget):
     def refresh_storage_usage(self):
         try:
             total = managed_bytes(self.files_dir)
-            orphaned = orphaned_managed_copies(self.files_dir, self.saved_items)
             mb = total / (1024 * 1024)
+            if self._unreadable_items:
+                self.settings_panel.set_storage_usage(
+                    f"{len(self.saved_items)} readable items · {mb:.1f} MiB · cleanup disabled (unreadable records)")
+                return
+            orphaned = orphaned_managed_copies(self.files_dir, self.saved_items)
             self.settings_panel.set_storage_usage(f"{len(self.saved_items)} saved items · {mb:.1f} MiB managed copies · {len(orphaned)} unused copies")
         except OSError:
             self.settings_panel.set_storage_usage("Storage usage unavailable")
@@ -806,6 +825,9 @@ class SideDock(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data_dir)))
 
     def clean_unused_copies(self):
+        if self._unreadable_items:
+            QMessageBox.warning(self, "SideDock", "Cleanup is unavailable while unreadable history records are preserved. Your files have not been removed.")
+            return
         candidates = orphaned_managed_copies(self.files_dir, self.saved_items)
         if not candidates:
             QMessageBox.information(self, "SideDock", "No unused managed copies found. Your saved history has not been changed.")
@@ -836,6 +858,8 @@ class SideDock(QWidget):
         self.refresh_storage_usage()
 
     def remove_managed_file(self, item):
+        if self._unreadable_items:
+            return  # Unknown rows could still reference a managed copy.
         if item["type"] in ("image", "file"):
             p = Path(item["path"])
             if p.parent == self.files_dir and not any(other.get("path") == str(p) for other in self.saved_items):
@@ -1319,21 +1343,47 @@ class SideDock(QWidget):
         return True
 
     def refresh_list(self):
+        # Cancel any old render generation before search, capture or favorites
+        # changes. Keep rendering on the Qt thread, in bounded batches.
+        self.initial_load_timer.stop()
+        self.card_render_timer.stop()
+        self._pending_cards.clear()
+        self._render_failures = 0
         while self.list_layout.count() > 1:
             child = self.list_layout.takeAt(0)
             if child.widget():
+                child.widget().hide()
                 child.widget().deleteLater()
 
         query = self.search_input.text().strip().lower()
         pinned = [it for it in self.saved_items if it.get("pinned")]
         unpinned = [it for it in self.saved_items if not it.get("pinned")]
 
-        visible = [item for item in pinned + unpinned if self.matches_query(item, query)
-                   and (item["type"] not in ("file", "image") or Path(item["path"]).exists())]
-        self.history_status.setText(f"{len(visible)} SHOWN  ·  {len(pinned)} STARRED" if query else f"{len(visible)} ITEMS  ·  {len(pinned)} STARRED")
-        for item in visible:
-            self.render_item(item)
-        if not visible:
+        visible = []
+        unavailable = 0
+        for item in pinned + unpinned:
+            if not self.matches_query(item, query):
+                continue
+            if item["type"] in ("file", "image"):
+                try:
+                    if not Path(item["path"]).exists():
+                        unavailable += 1
+                        continue
+                except (OSError, ValueError):
+                    unavailable += 1
+                    continue
+            visible.append(item)
+
+        self._history_caption = f"{len(visible)} SHOWN  ·  {len(pinned)} STARRED" if query else f"{len(visible)} ITEMS  ·  {len(pinned)} STARRED"
+        if self._unreadable_items:
+            self._history_caption += f" · {len(self._unreadable_items)} UNREADABLE (KEPT)"
+        if unavailable:
+            self._history_caption += f" · {unavailable} UNAVAILABLE"
+        self.history_status.setText(self._history_caption)
+        self._pending_cards = visible
+        if visible:
+            self.render_history_batch()
+        else:
             empty = QWidget()
             empty_layout = QVBoxLayout(empty)
             empty_layout.setContentsMargins(8, 35, 8, 15)
@@ -1354,6 +1404,26 @@ class SideDock(QWidget):
                 hint.setToolTip("Change shortcuts in Settings")
                 self.list_layout.insertWidget(1, hint)
         self.sync_list_width()
+
+    def render_history_batch(self):
+        # Bound per-tick widget creation so a large history does not monopolize
+        # the event loop. Report per-card failures without dropping disk data.
+        batch, self._pending_cards = self._pending_cards[:8], self._pending_cards[8:]
+        for item in batch:
+            try:
+                self.render_item(item)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                self._render_failures += 1
+                diagnostic_log.warning("history card render failed type=%s", type(exc).__name__)
+        if self._pending_cards:
+            self.history_status.setText(self._history_caption + f" · LOADING {len(self._pending_cards)}")
+            self.card_render_timer.start(10)
+        else:
+            caption = self._history_caption
+            if self._render_failures:
+                caption += f" · {self._render_failures} DISPLAY FAILED (KEPT)"
+            self.history_status.setText(caption)
+            self.sync_list_width()
 
     def render_item(self, item):
         card = DraggableCard(
