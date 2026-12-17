@@ -46,7 +46,7 @@ class NoteComposer(QWidget):
         self.mic_button = QPushButton("Mic")
         self.mic_button.setObjectName("HeaderBtn")
         self.mic_button.setAccessibleName("Start local dictation")
-        self.mic_button.setToolTip("Dictate using the installed Windows desktop speech recognizer")
+        self.mic_button.setToolTip("Dictate offline using bundled Whisper Small English")
         self.mic_button.clicked.connect(self.toggle_dictation)
         bottom.addWidget(self.mic_button)
         bottom.addStretch()
@@ -102,7 +102,7 @@ class NoteComposer(QWidget):
         if self.source != "note" or not self.isVisible():
             return
         if self.dictation.active:
-            self.stop_dictation()
+            self.dictation.finish()
         else:
             self.dictation.start()
 
@@ -136,6 +136,10 @@ class NoteComposer(QWidget):
         self.editor.ensureCursorVisible() 
 
     def _save(self):
+        if self.dictation.active:
+            self.dictation.finish()
+            self.show_error("Finish transcription, then save your note.")
+            return
         self.stop_dictation()
         self.on_save(self.editor.toPlainText(), self.source)
 
