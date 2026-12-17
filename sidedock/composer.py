@@ -1,5 +1,7 @@
 """Inline SideDock workspaces. No secondary dialog windows."""
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QTextCursor
+from sidedock.dictation import LocalDictation
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
@@ -11,6 +13,7 @@ class NoteComposer(QWidget):
     def __init__(self, on_save, on_cancel):
         super().__init__()
         self.source = "note"
+        self.dictation = LocalDictation(self)
         self.on_save = on_save
         self.on_cancel = on_cancel
 
@@ -40,6 +43,12 @@ class NoteComposer(QWidget):
         layout.addWidget(self.editor, stretch=1)
 
         bottom = QHBoxLayout()
+        self.mic_button = QPushButton("Mic")
+        self.mic_button.setObjectName("HeaderBtn")
+        self.mic_button.setAccessibleName("Start local dictation")
+        self.mic_button.setToolTip("Dictate using the installed Windows desktop speech recognizer")
+        self.mic_button.clicked.connect(self.toggle_dictation)
+        bottom.addWidget(self.mic_button)
         bottom.addStretch()
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.setObjectName("HeaderBtn")
@@ -51,23 +60,83 @@ class NoteComposer(QWidget):
         bottom.addWidget(self.cancel_button)
         bottom.addWidget(self.save_button)
         layout.addLayout(bottom)
+        self.mic_status = QLabel("")
+        self.mic_status.setObjectName("SubLabel")
+        self.mic_status.setWordWrap(True)
+        self.mic_status.hide()
+        layout.addWidget(self.mic_status)
+        self.dictation.status.connect(self.show_mic_status)
+        self.dictation.active_changed.connect(self.update_mic_state)
+        self.dictation.phrase.connect(self.insert_phrase)
         self.error = QLabel("")
         self.error.setObjectName("SubLabel")
         self.error.setWordWrap(True)
         layout.addWidget(self.error)
 
-    def set_content(self, text="", source="note"):
+    def set_content(self, text="", source="note", editing=False):
+        self.stop_dictation()
+        self.mic_status.hide()
         self.source = source
         self.editor.setPlainText(text)
         self.error.clear()
         is_ocr = source == "ocr"
-        self.title.setText("Review OCR Text" if is_ocr else "Add Note")
+        self.title.setText("Review OCR Text" if is_ocr else ("Edit Note" if editing else "Add Note"))
+        self.save_button.setText("Save Changes" if editing else "Save to SideDock")
+        self.mic_button.setVisible(not is_ocr)
         self.description.setText(
             "Correct extracted text before saving it inside SideDock."
-            if is_ocr else "Write a note and save it among your cards."
+            if is_ocr else ("Update your saved note, or add more points." if editing
+                            else "Write or dictate a note and save it among your cards.")
         )
+        self.editor.moveCursor(QTextCursor.End)
+
+    def show_mic_status(self, text):
+        self.mic_status.setText(text)
+        self.mic_status.show()
+
+    def update_mic_state(self, active):
+        self.mic_button.setText("Stop mic" if active else "Mic")
+        self.mic_button.setAccessibleName("Stop local dictation" if active else "Start local dictation")
+
+    def toggle_dictation(self):
+        if self.source != "note" or not self.isVisible():
+            return
+        if self.dictation.active:
+            self.stop_dictation()
+        else:
+            self.dictation.start()
+
+    def stop_dictation(self):
+        self.dictation.stop()
+
+    def insert_phrase(self, phrase):
+        if self.source != "note" or not self.dictation.active or not self.isVisible():
+            return
+        phrase = phrase.strip()
+        if not phrase:
+            return
+        cursor = self.editor.textCursor()
+        cursor.clearSelection()
+        previous = self.editor.toPlainText()
+        # Qt cursor positions count UTF-16 code units, so inspect the adjacent
+        # character with a QTextCursor instead of indexing Python strings.
+        before = QTextCursor(cursor)
+        before.movePosition(QTextCursor.PreviousCharacter, QTextCursor.KeepAnchor)
+        prefix = " " if before.hasSelection() and not before.selectedText().isspace() else ""
+        after = QTextCursor(cursor)
+        after.movePosition(QTextCursor.NextCharacter, QTextCursor.KeepAnchor)
+        suffix = " " if after.hasSelection() and not after.selectedText().isspace() else ""
+        addition = prefix + phrase + suffix
+        if len((previous + addition).encode("utf-8")) > 256 * 1024:
+            self.stop_dictation()
+            self.show_error("Maximum note size is 256 KiB.")
+            return
+        cursor.insertText(addition)
+        self.editor.setTextCursor(cursor)
+        self.editor.ensureCursorVisible() 
 
     def _save(self):
+        self.stop_dictation()
         self.on_save(self.editor.toPlainText(), self.source)
 
     def show_error(self, message):
