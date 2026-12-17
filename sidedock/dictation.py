@@ -29,8 +29,8 @@ try {
         $choice = $available | Where-Object { $_.Culture.Name -like 'en-*' } | Select-Object -First 1
     }
     if ($null -eq $choice) { $choice = $available[0] }
-    $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine($choice)
-    $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+    $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($choice)
+    $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
     $engine.SetInputToDefaultAudioDevice()
     $engine.BabbleTimeout = [TimeSpan]::FromSeconds(10)
     [Console]::WriteLine('READY:' + $choice.Culture.Name)
