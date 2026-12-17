@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QMessageBox,
     QMenu,
     QSystemTrayIcon,
@@ -149,6 +150,7 @@ class SideDock(QWidget):
         self._hotkey_removers = []
         self._slot_removers = []
         self._editing = False
+        self._editing_item = None
         self._ocr_request_id = 0
         self._region_overlay = None
         self._region_pending = False
@@ -374,6 +376,8 @@ class SideDock(QWidget):
         settings_scroll.setWidget(self.settings_panel)
         self.pages.addWidget(settings_scroll)
         self.note_composer = NoteComposer(self.save_composed_note, self.cancel_note_editor)
+        self.note_composer.editor.mousePressEvent = self.on_note_editor_click
+        QApplication.instance().aboutToQuit.connect(self.note_composer.stop_dictation)
         self.pages.addWidget(self.note_composer)
         self.ocr_workspace = OCRWorkspace(self.start_region_ocr, self.ocr_from_clipboard,
                                           self.ocr_from_recent, self.leave_ocr_workspace)
@@ -443,7 +447,7 @@ class SideDock(QWidget):
         """
         if (
             self.monitor is None or self._region_pending or self._region_overlay is not None
-            or self._editing or self._is_dragging_out or self._is_dragging_dock
+            or self._is_dragging_out or self._is_dragging_dock
         ):
             return
         hwnd = int(self.winId())
@@ -747,6 +751,9 @@ class SideDock(QWidget):
         self.refresh_list()
 
     def toggle_settings(self):
+        if self._editing:
+            self.note_composer.show_error("Save or cancel this draft before opening Settings.")
+            return
         self.pages.setCurrentIndex(1 if self.pages.currentIndex() == 0 else 0)
         self.refresh_storage_usage()
 
@@ -754,7 +761,7 @@ class SideDock(QWidget):
         """Allow keyboard focus while editing within the dock."""
         self._editing = True
         self.hide_timer.stop()
-        self.hover_watch.stop()
+        self.hover_watch.start(150)
         self.anim_group.stop()
         self.move(self.x_shown, self.y_pos)
         self.is_expanded = True
@@ -765,20 +772,36 @@ class SideDock(QWidget):
         self.activateWindow()
         self.note_composer.editor.setFocus(Qt.OtherFocusReason)
 
-    def open_note_editor(self, initial="", source="note"):
-        if not can_capture(self.saved_items):
+    def on_note_editor_click(self, event):
+        if self._editing and self.is_expanded:
+            set_no_activate(int(self.winId()), False)
+            self.activateWindow()
+        QPlainTextEdit.mousePressEvent(self.note_composer.editor, event)
+
+    def open_note_editor(self, initial="", source="note", item=None):
+        if self._editing:
+            self.note_composer.show_error("Save or cancel your current draft first.")
+            return
+        if item is not None and (item.get("type") != "note" or
+                                 not any(row is item for row in self.saved_items)):
+            return
+        if item is None and not can_capture(self.saved_items):
             if source == "ocr":
                 self.ocr_workspace.set_status("History is full. Remove a card before saving.")
                 self.pages.setCurrentIndex(3)
             else:
                 self.history_status.setText("HISTORY FULL — remove an item first")
             return
-        self.note_composer.set_content(initial, source)
+        self._editing_item = item
+        self.note_composer.set_content(item["content"] if item is not None else initial,
+                                       source, editing=item is not None)
         self.pages.setCurrentIndex(2)
         self._enable_editor_focus()
 
     def _finish_editing(self):
+        self.note_composer.stop_dictation()
         self._editing = False
+        self._editing_item = None
         self.note_composer.editor.clearFocus()
         self.restore_no_activate()
         self.pages.setCurrentIndex(0)
@@ -795,6 +818,27 @@ class SideDock(QWidget):
             return
         if len(content.encode("utf-8")) > MAX_TEXT_BYTES:
             self.note_composer.show_error("Maximum note size is 256 KiB.")
+            return
+        if self._editing_item is not None:
+            # Atomic replacement at the original identity/position, including
+            # the existing favorite flag and metadata. Editing a full history
+            # is allowed because it does not create another record.
+            target = self._editing_item
+            index = next((i for i, row in enumerate(self.saved_items) if row is target), None)
+            if index is None:
+                self.note_composer.show_error("The original note is no longer available.")
+                return
+            updated = dict(target, content=content)
+            candidate = self.saved_items.copy()
+            candidate[index] = updated
+            try:
+                self.save_json(self.index_file, candidate)
+            except (OSError, ValueError):
+                self.note_composer.show_error("Unable to save changes. Your draft is preserved.")
+                return
+            self.saved_items[index] = updated
+            self.quick_popup.dismiss()
+            self._finish_editing()
             return
         if not can_capture(self.saved_items):
             self.note_composer.show_error("History is full. Remove a card first.")
@@ -846,6 +890,9 @@ class SideDock(QWidget):
         self.refresh_storage_usage()
 
     def clear_unpinned(self):
+        if self._editing:
+            self.note_composer.show_error("Save or cancel this draft before clearing history.")
+            return
         kept = [item for item in self.saved_items if item.get("pinned")]
         removed = [item for item in self.saved_items if not item.get("pinned")]
         self.save_json(self.index_file, kept)
@@ -878,6 +925,11 @@ class SideDock(QWidget):
         self.log_dock_state("show")
 
     def hideEvent(self, event):
+        if hasattr(self, "note_composer"):
+            self.note_composer.stop_dictation()
+            if self._editing:
+                self.note_composer.editor.clearFocus()
+                self.restore_no_activate()
         self.edge_watch.stop()
         self._edge_samples = 0
         super().hideEvent(event)
@@ -979,6 +1031,9 @@ class SideDock(QWidget):
 
     def trigger_ocr_capture(self):
         """Open OCR controls inside SideDock, never the external Snipping Tool."""
+        if self._editing:
+            self.note_composer.show_error("Save or cancel this draft before starting OCR.")
+            return
         self.ocr_workspace.set_status(
             "Select a region, clipboard image or saved screenshot. Processing stays local."
         )
@@ -1125,7 +1180,6 @@ class SideDock(QWidget):
             if (
                 not self.is_expanded
                 or self.is_pinned
-                or self._editing
                 or self._is_dragging_out
                 or self._is_dragging_dock
                 or (QApplication.mouseButtons() & Qt.LeftButton)
@@ -1150,7 +1204,7 @@ class SideDock(QWidget):
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        if self.is_expanded and not self.is_pinned and not self._editing and not self._is_dragging_out and not self._is_dragging_dock:
+        if self.is_expanded and not self.is_pinned and not self._is_dragging_out and not self._is_dragging_dock:
             self.hide_timer.start(300)
         super().leaveEvent(event)
 
@@ -1215,6 +1269,11 @@ class SideDock(QWidget):
         if self.isVisible():
             self.edge_watch.start()
         self.search_input.clearFocus()
+        if self._editing:
+            # Keep the composer page and text intact; collapse never saves or
+            # cancels a draft. Stop listening when the dock leaves view.
+            self.note_composer.stop_dictation()
+            self.note_composer.editor.clearFocus()
         self._search_target = None
         self.restore_no_activate()
         self.is_expanded = False
@@ -1462,6 +1521,15 @@ class SideDock(QWidget):
         star_btn.setStyleSheet(f"QPushButton {{ color: {star_color if is_fav else muted}; font-size: 16px; }}")
         star_btn.clicked.connect(lambda _, it=item: self.toggle_favorite(it))
         top.addWidget(star_btn)
+        if item["type"] == "note":
+            edit_btn = QPushButton("✎")
+            edit_btn.setObjectName("CardAction")
+            edit_btn.setFixedSize(24, 24)
+            edit_btn.setCursor(Qt.PointingHandCursor)
+            edit_btn.setToolTip("Edit saved note")
+            edit_btn.setAccessibleName("Edit saved note")
+            edit_btn.clicked.connect(lambda _, it=item: self.open_note_editor(item=it))
+            top.addWidget(edit_btn)
 
         remove_btn = QPushButton("×")
         remove_btn.setObjectName("CloseBtn")
