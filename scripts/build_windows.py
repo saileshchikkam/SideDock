@@ -65,7 +65,7 @@ def main():
     if not (ocr_root / "tessdata" / "eng.traineddata").is_file():
         raise RuntimeError("English OCR language model is missing")
     whisper_root = ROOT / "build" / "whisper-runtime"
-    for name in ("sidedock-whisper.exe", "ggml-small.en-q5_1.bin", "whisper.cpp-LICENSE.txt", "OpenAI-Whisper-LICENSE.txt"):
+    for name in ("sidedock-whisper.exe", "sidedock-whisper-avx2.exe", "ggml-small.en-q5_1.bin", "whisper.cpp-LICENSE.txt", "OpenAI-Whisper-LICENSE.txt"):
         if not (whisper_root / name).is_file():
             raise RuntimeError("Missing offline speech runtime; run scripts/build_whisper.py")
     subprocess.run([
