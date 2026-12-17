@@ -61,10 +61,11 @@ def fetch_official_v102(destination):
         raise RuntimeError("Official v1.0.2 release digest mismatch")
 
 
-def install(installer, folder):
+def install(installer, folder, autostart=True):
+    startup_task = "/TASKS=autostart" if autostart else "/MERGETASKS=!autostart"
     subprocess.run(
         [str(installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
-         "/NOICONS", "/TASKS=autostart", f"/DIR={folder}"],
+         "/NOICONS", startup_task, f"/DIR={folder}"],
         check=True, timeout=240,
     )
     exe = folder / "SideDock.exe"
@@ -99,6 +100,13 @@ def main():
             raise RuntimeError("Official v1.0.1 installer hash mismatch")
         fetch_official_v102(public_v102)
         expected = {}
+        startup_dir = (Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" /
+                       "Start Menu" / "Programs" / "Startup")
+        legacy = startup_dir / "SideDock.vbs"
+        unrelated = startup_dir / "SideDock-CI-unrelated-fixture.txt"
+        if legacy.exists() or unrelated.exists():
+            raise RuntimeError("Refusing startup migration test: fixture path already exists")
+        startup_dir.mkdir(parents=True, exist_ok=True)
         try:
             old_app = install(old_installer, installation)
             assert_autorun(old_app)
@@ -131,6 +139,23 @@ def main():
                 if not path.is_file() or sha256(path) != before:
                     raise AssertionError(f"Public v1.0.2 upgrade changed {relative}")
 
+            # Reproduce the stale legacy launcher found on existing PCs.
+            legacy.write_text("' obsolete startup fixture", encoding="ascii")
+            unrelated.write_text("unrelated startup file", encoding="ascii")
+            updated_app = install(NEW_INSTALLER, installation)
+            assert_autorun(updated_app)
+            if legacy.exists() or not unrelated.is_file():
+                raise AssertionError("Legacy migration failed or removed an unrelated file")
+            # An explicit same-directory installer opt-out must remove the
+            # previously registered Run entry, not leave it enabled.
+            install(NEW_INSTALLER, installation, autostart=False)
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTORUN_KEY) as key:
+                    winreg.QueryValueEx(key, "SideDock")
+            except FileNotFoundError:
+                pass
+            else:
+                raise AssertionError("Installer startup opt-out left a Run entry")
             updated_app = install(NEW_INSTALLER, installation)
             assert_autorun(updated_app)
             if sha256(updated_app) != sha256(NEW_APP):
@@ -165,8 +190,10 @@ def main():
                 raise AssertionError("Uninstall left the autorun entry")
             print("PASS: verified 1.0.1 -> public v1.0.2 -> revised v1.0.2 "
                   "in-place upgrades, history/notes/settings/data persistence, "
-                  "startup registry and uninstall")
+                  "legacy startup migration, explicit startup opt-out, registry and uninstall")
         finally:
+            legacy.unlink(missing_ok=True)
+            unrelated.unlink(missing_ok=True)
             if data_dir.exists():
                 shutil.rmtree(data_dir)
 
