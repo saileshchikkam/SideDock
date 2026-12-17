@@ -6,6 +6,7 @@ session and returns completed utterances over a private subprocess pipe.
 """
 from array import array
 from collections import deque
+import ctypes
 from math import sqrt
 import os
 from pathlib import Path
@@ -147,7 +148,9 @@ class LocalDictation(QObject):
             self.status.emit("Local dictation requires Windows.")
             return
         root = runtime_dir()
-        exe = root / "sidedock-whisper.exe"
+        # PF_AVX2_INSTRUCTIONS_AVAILABLE: OS-aware CPU feature check.
+        optimized = root / "sidedock-whisper-avx2.exe"
+        exe = optimized if optimized.is_file() and ctypes.windll.kernel32.IsProcessorFeaturePresent(40) else root / "sidedock-whisper.exe"
         if not exe.is_file() or not (root / MODEL_NAME).is_file():
             self.status.emit("Whisper runtime missing. Reinstall SideDock v1.0.2.")
             return
@@ -187,7 +190,7 @@ class LocalDictation(QObject):
         if not self.active or self.device is None:
             return
         try:
-            if self.source.state() == QAudio.StoppedState:
+            if self.source.state() == QAudio.State.StoppedState:
                 raise RuntimeError("Microphone stopped")
             self.audio_buffer += bytes(self.device.readAll())
             if len(self.audio_buffer) > self.native_frame_bytes * 100:
