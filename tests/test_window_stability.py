@@ -48,6 +48,50 @@ class DockStabilityTests(unittest.TestCase):
             max(self.dock.x_hidden, self.dock.monitor.availableGeometry().left()), self.dock.y_pos + 50
         )
 
+    def test_history_batches_finish_and_cancel_on_search(self):
+        self.dock.saved_items = [
+            {"type": "text", "content": f"fixture {n}"} for n in range(40)
+        ]
+        self.dock.refresh_list()
+        self.assertTrue(self.dock.card_render_timer.isActive())
+        self.assertEqual(len(self.dock._pending_cards), 32)
+        self.dock.search_input.setText("fixture 39")
+        self.assertFalse(self.dock.card_render_timer.isActive())
+        self.assertEqual(self.dock.list_layout.count(), 2)  # one card and stretch
+        self.dock.search_input.clear()
+        for _ in range(100):
+            if not self.dock.card_render_timer.isActive():
+                break
+            QTest.qWait(20)
+        self.assertEqual(self.dock.list_layout.count(), 41)
+        self.assertFalse(self.dock.card_render_timer.isActive())
+        self.assertNotIn("LOADING", self.dock.history_status.text())
+        self.assertNotIn("RESTORING", self.dock.history_status.text())
+
+    def test_card_failure_keeps_other_cards_and_reports_problem(self):
+        entries = [{"type": "text", "content": "first"},
+                   {"type": "text", "content": "second"}]
+        self.dock.saved_items = entries
+        with patch.object(self.dock, "render_item", side_effect=[ValueError("fixture"), None]) as render:
+            self.dock.refresh_list()
+        self.assertEqual(render.call_count, 2)
+        self.assertIn("1 DISPLAY FAILED (KEPT)", self.dock.history_status.text())
+        self.assertEqual(self.dock.saved_items, entries)
+
+    def test_unreadable_rows_and_missing_files_are_preserved(self):
+        invalid = [None, {"type": "unknown", "payload": 123}]
+        valid = [{"type": "note", "content": "saved note"},
+                 {"type": "file", "name": "missing.txt", "path": str(self.dock.data_dir / "missing.txt")}]
+        self.dock._unreadable_items = invalid
+        self.dock.saved_items = valid
+        self.dock.refresh_list()
+        self.assertIn("2 UNREADABLE (KEPT)", self.dock.history_status.text())
+        self.assertIn("1 UNAVAILABLE", self.dock.history_status.text())
+        self.dock.record_new_item({"type": "text", "content": "new"}, rapid=False)
+        persisted = json.loads(self.dock.index_file.read_text(encoding="utf-8"))
+        self.assertEqual(persisted[1:], valid + invalid)
+        self.assertEqual(persisted[0]["content"], "new")
+
     def test_timer_reveals_without_qt_enter_event(self):
         self.at_edge()
         # No mouse-move or enter event is injected into the dock.
