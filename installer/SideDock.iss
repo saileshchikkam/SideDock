@@ -54,6 +54,39 @@ Name: "{autodesktop}\SideDock"; Filename: "{app}\SideDock.exe"; WorkingDir: "{ap
 Filename: "{app}\SideDock.exe"; Description: "{cm:LaunchProgram,SideDock}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+{ Migrate only the exact SideDock legacy startup script after a successful
+  installation. Do not delete any history or other startup entries. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  LegacyScript: string;
+  RunKey: string;
+  Value: string;
+  Executable: string;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    LegacyScript := ExpandConstant('{userstartup}\SideDock.vbs');
+    if FileExists(LegacyScript) then
+    begin
+      if not DeleteFile(LegacyScript) then
+        Log('Could not remove the obsolete SideDock startup script');
+    end;
+    { On a same-directory upgrade, an explicit opt-out must remove the old
+      owned Run entry. Leave another installation's entry untouched. }
+    if not WizardIsTaskSelected('autostart') then
+    begin
+      Executable := ExpandConstant('{app}\SideDock.exe');
+      RunKey := 'Software\Microsoft\Windows\CurrentVersion\Run';
+      if RegQueryStringValue(HKCU, RunKey, 'SideDock', Value) then
+      begin
+        if (CompareText(Trim(Value), '"' + Executable + '"') = 0) or
+           (CompareText(Trim(Value), Executable) = 0) then
+          RegDeleteValue(HKCU, RunKey, 'SideDock');
+      end;
+    end;
+  end;
+end;
+
 { Only remove the autorun entry when it refers to THIS installed executable.
   Never delete SideDockData or other users' portable startup preferences. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

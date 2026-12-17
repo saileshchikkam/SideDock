@@ -1,5 +1,26 @@
 # SideDock v1.0.2 — Windows multitasking stability
 
+## Project review notes — editable cards and local dictation
+
+- Saved NOTE cards now have an Edit action beside the favorite star. Save Changes updates the original card atomically, retaining its position, favorite flag and metadata. Copied text, OCR text, images and files retain their existing actions.
+- Moving the pointer away collapses an unpinned note editor without discarding the current in-memory draft. Hover to reopen the same draft; click inside the editor to resume typing. Pin keeps it open. Save commits changes; Cancel/Back discards the draft. Unsaved drafts are session-only.
+- The Mic button in the note composer explicitly starts the installed Windows Desktop Speech recognizer (System.Speech). Completed phrases are inserted as editable text. Stop mic, save, cancel, collapse, hide or quit stops capture. No audio files or cloud fallback are used by SideDock. A partially recognized phrase may be lost when stopping.
+- Windows speech-recognizer availability, language packs and microphone permissions vary. The app displays an unavailable status rather than falling back to online Windows voice typing. Win+H is not the offline backend.
+
+The automated tests cover note identity, failure-safe saving, draft collapse/reveal, microphone lifecycle and transcription message parsing with synthetic phrases. Real microphone recognition and Windows language compatibility require interactive validation before certifying this feature.
+
+## December stabilization — startup migration and saved-item restoration
+
+This revision retains the existing v1.0.2 download address and version number.
+
+- The installer removes the obsolete per-user `SideDock.vbs` launcher after installation. The startup toggle checks the current executable registration rather than counting a stale script as enabled. An explicit installer startup opt-out removes the owned Run entry.
+- History restoration renders cards in small, cancellable batches. A failed card or malformed entry does not prevent other readable items from loading. Missing files are reported, not deleted.
+- Unreadable rows are retained when the index is saved; managed-file cleanup is disabled while those rows are present. Invalid whole-file JSON is still preserved rather than overwritten.
+- Search cancels the previous render queue. Existing clipboard, notes, favorites, OCR and edge-recovery behaviors remain subject to regression testing.
+
+Windows Startup Apps policy and real-device sign-in remain outside unattended CI coverage. Users should back up SideDockData before any upgrade, then redownload from the same release after its revised installer is published. The release checksum changes with each rebuild.
+
+
 ## Refreshed v1.0.2 Windows build — startup and desktop recovery
 
 The existing public v1.0.2 release was refreshed in place after post-launch
