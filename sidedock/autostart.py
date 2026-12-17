@@ -36,7 +36,14 @@ def is_enabled():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
             value, _ = winreg.QueryValueEx(key, VALUE_NAME)
-            return isinstance(value, str) and value.strip().casefold() == current_startup_command().casefold()
+            if not isinstance(value, str):
+                return False
+            expected = current_startup_command()
+            if getattr(sys, "frozen", False):
+                # Inno Setup always quotes its path; list2cmdline only
+                # quotes paths containing spaces.
+                return value.strip().strip('"').casefold() == expected.strip('"').casefold()
+            return value.strip().casefold() == expected.casefold()
     except FileNotFoundError:
         return False
 
