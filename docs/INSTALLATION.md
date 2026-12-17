@@ -134,3 +134,16 @@ Use **Windows Settings → Apps → Installed apps → SideDock → Uninstall** 
 ---
 
 [Return to the README](../README.md) · [Privacy and security](../SECURITY.md) · [License](../LICENSE)
+
+## Offline voice notes (Whisper)
+
+The refreshed Windows installer includes the local Whisper Small English Q5_1
+model and native CPU workers. No additional setup or network access is required
+for transcription after installation. In Add Note or Edit Note, click Mic, wait
+for the listening status, speak, and pause between points. Click Stop mic to
+transcribe the final buffered speech; review the text and save. If you collapse
+or cancel the editor, the mic stops immediately. Already-inserted draft text is
+retained on collapse; queued or partial speech is discarded. Enable microphone
+access for desktop apps in Windows Settings if it is unavailable. Accuracy and
+latency vary by accent, vocabulary, noise and CPU. The model is English-only.
+The approximately 190 MB model is loaded on demand, not at Windows sign-in.

@@ -64,11 +64,16 @@ def main():
         raise RuntimeError("SIDEDOCK_OCR_DIR must point to a Tesseract OCR installation for this release")
     if not (ocr_root / "tessdata" / "eng.traineddata").is_file():
         raise RuntimeError("English OCR language model is missing")
+    whisper_root = ROOT / "build" / "whisper-runtime"
+    for name in ("sidedock-whisper.exe", "sidedock-whisper-avx2.exe", "ggml-small.en-q5_1.bin", "whisper.cpp-LICENSE.txt", "OpenAI-Whisper-LICENSE.txt"):
+        if not (whisper_root / name).is_file():
+            raise RuntimeError("Missing offline speech runtime; run scripts/build_whisper.py")
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
         "--onedir", "--contents-directory", "_internal", "--noconsole", "--name", "SideDock",
         "--icon", str(icon_path), "--version-file", str(version_path),
         "--add-data", f"{ocr_root};ocr",
+        "--add-data", f"{whisper_root};whisper",
         "--paths", str(ROOT), "--specpath", str(output),
         "--workpath", str(output / "work"), "--distpath", str(ROOT / "dist"),
         str(ROOT / "sidedock" / "__main__.py"),
@@ -79,6 +84,8 @@ def main():
         raise RuntimeError("Offline OCR runtime is missing from fast-start build")
     if not (internal / "ocr" / "tessdata" / "eng.traineddata").is_file():
         raise RuntimeError("English OCR model is missing from fast-start build")
+    from build_whisper import verify_runtime
+    verify_runtime(internal / "whisper", ROOT / "build" / "whisper-source" / "samples" / "jfk.wav")
     import time
     started = time.perf_counter()
     subprocess.run([str(exe), "--smoke-test"], cwd=ROOT, check=True, timeout=120)

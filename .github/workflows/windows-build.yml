@@ -19,7 +19,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -51,6 +51,8 @@ jobs:
           python scripts/create_ocr_fixture.py
           python -m sidedock --smoke-test-ocr build/ocr-smoke-fixture.png
           if ($LASTEXITCODE -ne 0) { Get-Content build/ocr-smoke-diagnostic.txt; exit 1 }
+      - name: Build and test pinned local Whisper.cpp speech runtime
+        run: python scripts/build_whisper.py
       - name: Build and verify executable
         run: python scripts/build_windows.py
       - name: Build and smoke-test per-user installer

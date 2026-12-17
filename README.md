@@ -199,6 +199,17 @@ SideDock works **alongside**, not instead of, standard Windows tools. Apps that 
 3. If you trust the verified file and Windows displays **More info**, selecting it can reveal the program and publisher details.
 4. **Run anyway** may then be available on some PCs. Choose it only when you trust the installer. If security policy blocks it or Defender detects malware, do not force or disable the protection.
 
+### Offline voice notes
+
+Add or edit a note, click **Mic**, and speak in English. SideDock loads its bundled
+Whisper Small English model (quantized Q5_1) only during dictation and inserts
+recognized phrases after short pauses. Click **Stop mic** and review the final
+transcript before saving. The model runs locally on CPU; compatible AVX2 systems
+use an optimized worker. No internet connection, API key or extra model download
+is required after installation. The bundled model adds approximately 190 MB to
+installed size. Dictation accuracy and speed vary by device; collapse stops the
+microphone and preserves text already inserted into your draft.
+
 **[Windows security troubleshooting and full walkthrough →](docs/INSTALLATION.md)** · [Microsoft SmartScreen documentation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
 
 ### Option B — From source (developers)
@@ -280,6 +291,7 @@ Building an installer requires additional tools beyond the everyday installation
 .\.venv\Scripts\python.exe -m pip install -e . -r requirements-build.txt
 $env:SIDEDOCK_OCR_DIR = "C:\Program Files\Tesseract-OCR"
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe scripts/build_whisper.py
 .\.venv\Scripts\python.exe scripts/build_windows.py
 .\.venv\Scripts\python.exe scripts/build_installer.py
 ```

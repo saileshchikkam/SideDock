@@ -50,6 +50,8 @@ def verify_installer(installer, portable_exe):
             raise RuntimeError("Installer smoke test: bundled OCR executable missing")
         if not (runtime / "ocr" / "tessdata" / "eng.traineddata").is_file():
             raise RuntimeError("Installer smoke test: English OCR data missing")
+        from build_whisper import verify_runtime
+        verify_runtime(runtime / "whisper", ROOT / "build" / "whisper-source" / "samples" / "jfk.wav")
         if not installed.is_file():
             raise RuntimeError("Installer smoke test: missing installed executable")
         if hashlib.sha256(installed.read_bytes()).digest() != hashlib.sha256(portable_exe.read_bytes()).digest():
