@@ -198,6 +198,70 @@ class DockStabilityTests(unittest.TestCase):
         self.assertTrue(self.dock.edge_watch.isActive())
         self.assertTrue(self.dock.visibility_watch.isActive())
 
+    def test_only_note_cards_have_edit_button(self):
+        from PySide6.QtWidgets import QPushButton
+        self.dock.saved_items = [
+            {"type": "note", "content": "review", "pinned": True},
+            {"type": "text", "content": "clipboard"},
+        ]
+        self.dock.refresh_list()
+        cards = [self.dock.list_layout.itemAt(i).widget() for i in range(2)]
+        edits = [[btn for btn in card.findChildren(QPushButton)
+                  if btn.accessibleName() == "Edit saved note"] for card in cards]
+        self.assertEqual([len(group) for group in edits], [1, 0])
+        edits[0][0].click()
+        self.assertEqual(self.dock.note_composer.editor.toPlainText(), "review")
+        self.assertEqual(self.dock.note_composer.title.text(), "Edit Note")
+
+    def test_edit_preserves_note_position_metadata_and_favorite(self):
+        note = {"type": "note", "content": "First point", "pinned": True, "extra": 7}
+        identical = dict(note)
+        self.dock.saved_items = [identical, note]
+        self.dock.open_note_editor(item=note)
+        self.dock.save_composed_note("First point\nSecond point", "note")
+        self.assertEqual(len(self.dock.saved_items), 2)
+        self.assertEqual(self.dock.saved_items[0], identical)
+        self.assertEqual(self.dock.saved_items[1], dict(note, content="First point\nSecond point"))
+        disk = json.loads(self.dock.index_file.read_text(encoding="utf-8"))
+        self.assertEqual(disk, self.dock.saved_items)
+
+    def test_edit_failure_keeps_original_note_and_draft(self):
+        note = {"type": "note", "content": "Original", "pinned": True}
+        self.dock.saved_items = [note]
+        self.dock.open_note_editor(item=note)
+        self.dock.note_composer.editor.setPlainText("Changed")
+        with patch.object(self.dock, "save_json", side_effect=OSError("fixture")):
+            self.dock.save_composed_note("Changed", "note")
+        self.assertEqual(self.dock.saved_items, [note])
+        self.assertEqual(self.dock.note_composer.editor.toPlainText(), "Changed")
+        self.assertTrue(self.dock._editing)
+
+    def test_note_draft_survives_auto_collapse_and_reveal(self):
+        self.dock.open_note_editor("Unfinished review")
+        self.assertTrue(self.dock.hover_watch.isActive())
+        self.cursor.pos.return_value = self.dock.monitor.availableGeometry().center()
+        with patch.object(self.dock.note_composer, "stop_dictation") as stop:
+            self.dock.attempt_collapse()
+            self.assertFalse(self.dock.is_expanded)
+            stop.assert_called()
+        self.assertTrue(self.dock._editing)
+        self.assertEqual(self.dock.pages.currentIndex(), 2)
+        self.assertEqual(self.dock.note_composer.editor.toPlainText(), "Unfinished review")
+        self.dock.expand()
+        self.assertEqual(self.dock.pages.currentIndex(), 2)
+        self.assertEqual(self.dock.note_composer.editor.toPlainText(), "Unfinished review")
+        self.dock.cancel_note_editor()
+        self.assertFalse(self.dock._editing)
+        self.assertEqual(self.dock.saved_items, [])
+
+    def test_pin_keeps_note_editor_open(self):
+        self.dock.open_note_editor("Draft")
+        self.dock.is_pinned = True
+        self.dock.attempt_collapse()
+        self.assertTrue(self.dock.is_expanded)
+        self.dock.is_pinned = False
+        self.dock.cancel_note_editor()
+
     def test_notes_restore_non_activation_and_collapse_watch(self):
         self.dock.open_note_editor("disposable note")
         self.assertTrue(self.dock._editing)
