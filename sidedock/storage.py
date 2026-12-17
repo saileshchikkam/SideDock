@@ -11,6 +11,33 @@ MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_MANAGED_BYTES = 500 * 1024 * 1024
 
 
+def partition_history(items):
+    """Separate readable cards from malformed/unknown rows without dropping data.
+
+    The caller keeps unreadable rows in the index, including unknown fields
+    from other versions. Do not validate filesystem existence here: missing
+    files may return when a drive is reconnected.
+    """
+    readable, unreadable = [], []
+    for item in items:
+        valid = isinstance(item, dict)
+        if valid:
+            kind = item.get("type")
+            if kind in ("text", "note"):
+                valid = isinstance(item.get("content"), str)
+            elif kind in ("file", "image"):
+                path = item.get("path")
+                valid = isinstance(path, str) and bool(path) and "\x00" not in path
+                if kind == "file":
+                    valid = valid and isinstance(item.get("name"), str)
+                else:
+                    valid = valid and isinstance(item.get("name", ""), str)
+            else:
+                valid = False
+        (readable if valid else unreadable).append(item)
+    return readable, unreadable
+
+
 def can_capture(items):
     """Never evict existing history automatically."""
     return len(items) < MAX_ITEMS
