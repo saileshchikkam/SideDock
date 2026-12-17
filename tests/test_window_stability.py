@@ -83,7 +83,7 @@ class DockStabilityTests(unittest.TestCase):
         valid = [{"type": "note", "content": "saved note"},
                  {"type": "file", "name": "missing.txt", "path": str(self.dock.data_dir / "missing.txt")}]
         self.dock._unreadable_items = invalid
-        self.dock.saved_items = valid
+        self.dock.saved_items = valid.copy()
         self.dock.refresh_list()
         self.assertIn("2 UNREADABLE (KEPT)", self.dock.history_status.text())
         self.assertIn("1 UNAVAILABLE", self.dock.history_status.text())
