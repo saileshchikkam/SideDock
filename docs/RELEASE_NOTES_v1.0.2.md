@@ -1,5 +1,17 @@
 # SideDock v1.0.2 — Windows multitasking stability
 
+## December stabilization — startup migration and saved-item restoration
+
+This revision retains the existing v1.0.2 download address and version number.
+
+- The installer removes the obsolete per-user `SideDock.vbs` launcher after installation. The startup toggle checks the current executable registration rather than counting a stale script as enabled. An explicit installer startup opt-out removes the owned Run entry.
+- History restoration renders cards in small, cancellable batches. A failed card or malformed entry does not prevent other readable items from loading. Missing files are reported, not deleted.
+- Unreadable rows are retained when the index is saved; managed-file cleanup is disabled while those rows are present. Invalid whole-file JSON is still preserved rather than overwritten.
+- Search cancels the previous render queue. Existing clipboard, notes, favorites, OCR and edge-recovery behaviors remain subject to regression testing.
+
+Windows Startup Apps policy and real-device sign-in remain outside unattended CI coverage. Users should back up SideDockData before any upgrade, then redownload from the same release after its revised installer is published. The release checksum changes with each rebuild.
+
+
 ## Refreshed v1.0.2 Windows build — startup and desktop recovery
 
 The existing public v1.0.2 release was refreshed in place after post-launch
